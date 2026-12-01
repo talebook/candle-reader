@@ -15,6 +15,44 @@ test('页面加载后底部导航栏可见', async ({ page }) => {
   await expect(page.locator('.v-bottom-navigation button')).toHaveText(['目录', '夜晚', '评论', '设置'])
 })
 
+test('下一章图片未完成时可以阅读首章并打开目录 @epub', async ({ page }) => {
+  await page.setViewportSize({ width: 766, height: 803 })
+  await page.route('**/audiobook/next.xhtml', async route => {
+    const response = await route.fetch()
+    const body = (await response.text()).replace('</body>', '<img src="slow-next.gif" alt="" /></body>')
+    await route.fulfill({ response, body })
+  })
+  let releaseImage
+  const imageGate = new Promise(resolve => { releaseImage = resolve })
+  await page.route('**/audiobook/slow-next.gif', async route => {
+    await imageGate
+    const body = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
+    await route.fulfill({ contentType: 'image/gif', body })
+  })
+  const imageRequested = page.waitForRequest('**/audiobook/slow-next.gif')
+  try {
+    await page.goto(`${HARNESS_URL}?audiobook=1`, { waitUntil: 'domcontentloaded' })
+    await imageRequested
+    const chapter = page.frameLocator('#reader iframe').first().getByText('第一章 绯红')
+    await expect(chapter).toBeVisible()
+    await expect.poll(() => readState(page, 'loading')).toBe(false)
+    await chapter.click({ trial: true })
+    await page.getByRole('button', { name: '目录' }).click()
+    const next = page.getByText('下一章', { exact: true })
+    await expect(next).toBeVisible()
+    await next.click()
+  } finally {
+    releaseImage()
+  }
+  await expect.poll(async () => {
+    const location = await page.evaluate(() => {
+      const reader = document.querySelector('#app').__vue_app__._instance.subTree.component.proxy
+      return reader.rendition.currentLocation()
+    })
+    return location?.start?.href
+  }).toBe('next.xhtml')
+})
+
 test('点击「设置」打开设置面板', async ({ page }) => {
   await gotoReader(page)
   await page.getByRole('button', { name: '设置' }).click()

@@ -1639,13 +1639,8 @@ export default {
     retryLoad: function() {
       // 重置状态并重新加载电子书
       try {
-        // 立即关闭对话框并显示加载覆盖层
         this.showTimeoutDialog = false;
-
-        // 确保覆盖层显示
-        setTimeout(() => {
-          this.loading = true;
-        }, 50);
+        this.loading = true;
 
         // 停掉还在进行的上一次加载，避免两份正文叠在一起
         try { this.rendition?.destroy(); this.book?.destroy(); } catch (error) { /* noop */ }
@@ -1665,23 +1660,52 @@ export default {
 
         this.start_load_timer();
 
-        // 使用 book_url 作为唯一标识，为每个书籍存储独立的阅读位置
-        const positionKey = `lastReadPosition_${this.book_url}`;
-
-        this.book.ready.then(() => {
-          const savedPosition = localStorage.getItem(positionKey);
-          const target = savedPosition || this.display_url;
-          return target ? this.rendition.display(target) : this.rendition.display();
-        })
-        .then(this.on_book_loaded)
-        .catch(this.on_book_load_failed);
-
-        // 监听 relocated 事件，保存当前阅读位置，使用 book_url 作为唯一标识
-        this.rendition.on('relocated', (location) => {
-          localStorage.setItem(positionKey, location.start.cfi);
-        });
+        this.display_initial_section();
       } catch (error) {
         this.on_book_load_failed(error);
+      }
+    },
+    display_initial_section: async function () {
+      const { book, rendition } = this;
+      const positionKey = `lastReadPosition_${this.book_url}`;
+      const finish_loading = () => {
+        if (this.rendition === rendition) this.on_book_loaded();
+      };
+      // continuous 的 display() 还会等待 fill()，其中可能包含下一章的图片。
+      const on_rendered = (_section, view) => {
+        if (view.contents) finish_loading();
+      };
+      rendition.on('rendered', on_rendered);
+      rendition.on('relocated', location => {
+        if (this.rendition === rendition) localStorage.setItem(positionKey, location.start.cfi);
+      });
+
+      try {
+        await book.ready;
+        if (this.rendition !== rendition) return;
+        const target = localStorage.getItem(positionKey) || this.display_url;
+        const display = rendition.display;
+        const initial_display = display.call(rendition, target || undefined);
+        // epub.js 会提前结束正在运行的 display()。等首次预取收尾后再切换章节，避免两个任务同时改动视图。
+        rendition.display = async next_target => {
+          await initial_display;
+          if (this.rendition === rendition) return display.call(rendition, next_target);
+        };
+        try {
+          await initial_display;
+        } finally {
+          rendition.display = display;
+        }
+        if (this.rendition !== rendition) return;
+        finish_loading();
+        const brightness = this.settings.brightness / 100;
+        document.getElementById('main').style.filter = `brightness(${brightness})`;
+        rendition.themes.fontSize(this.settings.font_size + 'px');
+        this.apply_theme(this.settings.theme);
+      } catch (error) {
+        if (this.rendition === rendition && this.loading) this.on_book_load_failed(error);
+      } finally {
+        rendition.off('rendered', on_rendered);
       }
     },
     // 超过 LOAD_TIMEOUT_MS 仍未显示正文时提示「加载较慢」，但不中断加载；加载完成后自动关闭提示。
@@ -1696,6 +1720,7 @@ export default {
       }, LOAD_TIMEOUT_MS);
     },
     on_book_loaded: function () {
+      if (!this.loading) return;
       clearTimeout(this.loadingTimeout);
       this.loading = false;
       this.showTimeoutDialog = false;
@@ -1779,28 +1804,7 @@ export default {
     this.init_listeners();
     this.init_themes();
 
-    // 使用 book_url 作为唯一标识，为每个书籍存储独立的阅读位置
-    const positionKey = `lastReadPosition_${this.book_url}`;
-
-    this.rendition.on('relocated', (location) => {
-      localStorage.setItem(positionKey, location.start.cfi);
-    });
-
-    this.book.ready.then(() => {
-      const savedPosition = localStorage.getItem(positionKey);
-      const target = savedPosition || this.display_url;
-      return target ? this.rendition.display(target) : this.rendition.display();
-    })
-    .then(() => {
-      this.on_book_loaded();
-
-      // 初始化亮度、字体大小，并在正文渲染后再应用一次主题（确保背景图/透明/文字色就位）
-      const brightness = this.settings.brightness / 100;
-      document.getElementById('main').style.filter = `brightness(${brightness})`;
-      this.rendition.themes.fontSize(this.settings.font_size + 'px');
-      this.apply_theme(this.settings.theme);
-    })
-    .catch(this.on_book_load_failed)
+    this.display_initial_section();
   },
   data: () => ({
     loading: true,
