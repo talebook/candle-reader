@@ -5,6 +5,7 @@
           :initial_book_id="book_id"
           :annotation_callbacks="annotation_callbacks"
           :audiobook_callbacks="audiobook_callbacks"
+          :progress_callbacks="progress_callbacks"
           />
 </template>
 
@@ -41,6 +42,10 @@ export default {
       default: null
     },
     audiobook_callbacks: {
+      type: Object,
+      default: null
+    },
+    progress_callbacks: {
       type: Object,
       default: null
     }

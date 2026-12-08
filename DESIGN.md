@@ -31,7 +31,8 @@ candle-reader 是一个**可嵌入的 EPUB 阅读器组件**，不是独立应�
 | 回复结构 | 按 `thread_id` 分组、控制缩进 | 根据 `reply_to_id` 推出 `thread_id`、`reply_to_name` |
 | 删除 | 确认框、从界面移除 | 真删除及级联（见 5.4） |
 | 外部同步 | 不感知 | 公开记录同步到 BRS 等外部服务 |
-| 阅读设置、阅读位置、公开范围偏好 | 存在本机 `localStorage`（见 8） | — |
+| 阅读位置 | 通过 `progress_callbacks` 恢复和保存 EPUB CFI；独立使用时存入本机 `localStorage`（见 8） | 按账号及书籍选择存储 |
+| 阅读设置、公开范围偏好 | 存在本机 `localStorage`（见 8） | — |
 | 听书 | 播放器界面、正文高亮跟随、本机记住收听位置 | 通过 `audiobook_callbacks` 提供章节清单、时间轴、收听进度（见 6.3） |
 
 判断一个新功能放在哪边时，问两个问题：
@@ -46,7 +47,8 @@ import { Reader } from './candle-reader.es.js'   // 需先全局加载 jszip 与
 
 new Reader('#app', {
   book_url: '/books/1/',          // 必填。解压后的 EPUB 目录或 .epub 地址
-  display_url: '',                // 首次打开的位置（章节 href 或 CFI）；有本机阅读位置时以本机为准
+  display_url: '',                // 没有已保存的阅读位置时，从指定章节 href 或 CFI 开始
+  progress_callbacks: null,       // 可选，宿主提供 load() 与 save(cfi)
   book_id: 1,                     // 书的稳定标识；作为回调上下文和本机存储的隔离键
   themes_css: '/static/candle-reader/css/themes.css',  // 注入正文 iframe 的主题样式表
   annotation_callbacks: { ... },  // 评论回调，见 5；不传则使用本机 localStorage
@@ -60,7 +62,8 @@ new Reader('#app', {
 | 选项 | 类型 | 说明 |
 |---|---|---|
 | `book_url` | string | 必填 |
-| `display_url` | string | 无本机阅读位置时的起始位置 |
+| `display_url` | string | 无可用阅读位置时的起始位置 |
+| `progress_callbacks` | object / null | `load()` 返回 CFI 或空值，`save(cfi)` 保存位置，两者可返回 Promise。回调失败时沿用对应存储范围，登录状态变化后由宿主重新挂载 |
 | `book_id` | number / string | 回调上下文 `book_id`；缺省时本机存储改用 `book_url` 隔离 |
 | `themes_css` | string | 默认 `theme.css`；须包含 `src/themes.js` 中纯色主题的同名 class 和评论气泡样式 |
 | `annotation_callbacks` | object / null | 见 5 |
@@ -290,7 +293,7 @@ audiobook_callbacks: {
 | 键 | 内容 |
 |---|---|
 | `readerSettings` | 第 7 节的设置 |
-| `lastReadPosition_<book_url>` | 上次阅读位置（CFI）；有值时优先于 `display_url` |
+| `lastReadPosition_<book_url>` | 未注入 `progress_callbacks` 时使用的上次阅读位置（CFI）；有值时优先于 `display_url` |
 | `candle-reader:comment-public` | 新建评论的公开范围偏好；只在新建保存成功后更新，编辑已有记录、划线不改它 |
 | `candle-reader:annotations:v1:<book>` | 未注入回调时的本机评论数据 |
 

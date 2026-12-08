@@ -235,6 +235,7 @@ import AudiobookPlayer from './AudiobookPlayer.vue'
 import PanelResizer from './PanelResizer.vue'
 import { createAnnotationCallbacks, createClientId } from '@/annotations'
 import { createAudiobookRepository } from '@/audiobook'
+import { createReadingProgress } from '@/reading-progress'
 import { THEMES, getTheme } from '@/themes'
 
 const PUBLIC_PREFERENCE_KEY = 'candle-reader:comment-public'
@@ -266,6 +267,7 @@ export default {
     initial_book_id: { type: [Number, String], default: null },
     annotation_callbacks: { type: Object, default: null },
     audiobook_callbacks: { type: Object, default: null },
+    progress_callbacks: { type: Object, default: null },
   },
   computed: {
     // 「显示全部划线和评论」：正文里的划线标记与段尾评论气泡。
@@ -1636,6 +1638,28 @@ export default {
         if (contents) this.load_comments_summary(contents, toc);
       }
     },
+    display_with_progress: async function () {
+      const { book, rendition, display_url: start } = this;
+      const progress = createReadingProgress(this.book_url, this.progress_callbacks);
+      const [, saved] = await Promise.all([book.ready, progress.load()]);
+      if (rendition !== this.rendition) return;
+
+      // A restore can relocate to a different page boundary on another screen.
+      // Opening alone should not replace the saved CFI with that boundary.
+      let previous;
+      rendition.on('relocated', location => {
+        const cfi = location?.start?.cfi;
+        if (!cfi || rendition !== this.rendition) return;
+        if (previous !== undefined && cfi !== previous) progress.save(cfi);
+        previous = cfi;
+      });
+      try {
+        await rendition.display(saved || start || undefined);
+      } catch (error) {
+        if (!saved || rendition !== this.rendition) throw error;
+        await rendition.display(start || undefined);
+      }
+    },
     retryLoad: function() {
       // 重置状态并重新加载电子书
       try {
@@ -1665,21 +1689,9 @@ export default {
 
         this.start_load_timer();
 
-        // 使用 book_url 作为唯一标识，为每个书籍存储独立的阅读位置
-        const positionKey = `lastReadPosition_${this.book_url}`;
-
-        this.book.ready.then(() => {
-          const savedPosition = localStorage.getItem(positionKey);
-          const target = savedPosition || this.display_url;
-          return target ? this.rendition.display(target) : this.rendition.display();
-        })
-        .then(this.on_book_loaded)
-        .catch(this.on_book_load_failed);
-
-        // 监听 relocated 事件，保存当前阅读位置，使用 book_url 作为唯一标识
-        this.rendition.on('relocated', (location) => {
-          localStorage.setItem(positionKey, location.start.cfi);
-        });
+        this.display_with_progress()
+          .then(this.on_book_loaded)
+          .catch(this.on_book_load_failed);
       } catch (error) {
         this.on_book_load_failed(error);
       }
@@ -1779,18 +1791,7 @@ export default {
     this.init_listeners();
     this.init_themes();
 
-    // 使用 book_url 作为唯一标识，为每个书籍存储独立的阅读位置
-    const positionKey = `lastReadPosition_${this.book_url}`;
-
-    this.rendition.on('relocated', (location) => {
-      localStorage.setItem(positionKey, location.start.cfi);
-    });
-
-    this.book.ready.then(() => {
-      const savedPosition = localStorage.getItem(positionKey);
-      const target = savedPosition || this.display_url;
-      return target ? this.rendition.display(target) : this.rendition.display();
-    })
+    this.display_with_progress()
     .then(() => {
       this.on_book_loaded();
 
